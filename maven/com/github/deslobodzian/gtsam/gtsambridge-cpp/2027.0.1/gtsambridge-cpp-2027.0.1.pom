@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.github.deslobodzian.gtsam</groupId>
+  <artifactId>gtsambridge-cpp</artifactId>
+  <version>2027.0.1</version>
+  <packaging>pom</packaging>
+  <name>GtsamBridge</name>
+  <description>Prebuilt symbol-isolated GTSAM 4.3.0 IncrementalFixedLagSmoother C++23 pose-graph bridge for WPILib 2027.</description>
+  <url>https://deslobodzian.github.io/gtsam-vendordep</url>
+  <licenses>
+    <license>
+      <name>MIT License (bridge) / BSD 3-Clause (GTSAM)</name>
+      <url>https://opensource.org/licenses/MIT</url>
+    </license>
+  </licenses>
+</project>

@@ -238,9 +238,9 @@ Or install from the command line with GradleRIO:
 ```cpp
 #include <gtsam_bridge/GtsamPoseGraphBridge.hpp>
 
-frc5687::detail::BridgeConfig cfg{};
+frc5687::detail::BridgeConfig cfg{{}};
 cfg.smootherLagSec = 1.5;
-frc5687::detail::GtsamPoseGraphBridge bridge{cfg};
+frc5687::detail::GtsamPoseGraphBridge bridge{{cfg}};
 bridge.Reset(0, 0.0, {{0.0, 0.0, 0.0}});
 ```
 

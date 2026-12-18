@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GtsamBridge — WPILib 2027 C++ Vendordep</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f1419;
+      --card: #182028;
+      --border: #2c3845;
+      --text: #e8eef5;
+      --muted: #9eb0c2;
+      --accent: #38bdf8;
+      --accent-dark: #0284c7;
+      --code-bg: #0b0f14;
+      --ok: #34d399;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --card: #ffffff;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #59636e;
+        --accent: #0969da;
+        --accent-dark: #0550ae;
+        --code-bg: #f0f3f6;
+        --ok: #1a7f37;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1rem 4rem;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin: 0.75rem 0 1.5rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    h1 { margin: 0; font-size: 2rem; }
+    h2 { margin-top: 0; font-size: 1.2rem; }
+    p.lead { color: var(--muted); margin: 0.4rem 0 0; }
+    .url-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      align-items: stretch;
+    }
+    .url-input {
+      flex: 1 1 320px;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--code-bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92rem;
+    }
+    button {
+      padding: 0.6rem 1rem;
+      border: 0;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-dark); }
+    .status {
+      margin-left: 0.5rem;
+      font-size: 0.9rem;
+      color: var(--ok);
+      align-self: center;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.9rem 1rem;
+      overflow-x: auto;
+      font-size: 0.88rem;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    a { color: var(--accent); }
+    ul { padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>GtsamBridge</h1>
+      <p class="lead">Prebuilt, symbol-isolated GTSAM 4.3.0 fixed-lag smoother C++23 vendordep for WPILib 2027.</p>
+      <div class="badges">
+        <span class="badge">Version: <strong>2027.0.1</strong></span>
+        <span class="badge">WPILib Year: <strong>2027_alpha7</strong></span>
+        <span class="badge">GTSAM 4.3.0</span>
+        <span class="badge">linuxsystemcore</span>
+        <span class="badge">linuxx86-64</span>
+        <span class="badge">osxuniversal</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1-Click Online Vendor Library URL</h2>
+      <div class="url-row">
+        <input id="vendordep-url" class="url-input" type="text" readonly value="https://deslobodzian.github.io/gtsam-vendordep/GtsamBridge.json" aria-label="GtsamBridge.json URL">
+        <button id="copy-btn" type="button">Copy URL</button>
+        <span id="copy-status" class="status" role="status" aria-live="polite"></span>
+      </div>
+      <p>
+        In WPILib VS Code: <strong>WPILib: Manage Vendor Libraries &rarr; Install new libraries (online)</strong> and paste the URL above,
+        or download <a href="./GtsamBridge.json">GtsamBridge.json</a> directly.
+      </p>
+      <pre><code>./gradlew vendordep --url=https://deslobodzian.github.io/gtsam-vendordep/GtsamBridge.json</code></pre>
+    </section>
+
+    <section class="card">
+      <h2>Quick Start (C++23)</h2>
+      <pre><code>#include &lt;gtsam_bridge/GtsamPoseGraphBridge.hpp&gt;
+
+frc5687::detail::BridgeConfig cfg{};
+cfg.smootherLagSec = 1.5;
+frc5687::detail::GtsamPoseGraphBridge bridge{cfg};
+bridge.Reset(0, 0.0, {0.0, 0.0, 0.0});</code></pre>
+    </section>
+
+    <section class="card">
+      <h2>Packaged Headers &amp; Maven Artifacts</h2>
+      <ul>
+          <li><code>#include &lt;gtsam_bridge/GtsamPoseGraphBridge.hpp&gt;</code></li>
+      </ul>
+      <p>
+        Maven metadata: <a href="./maven/com/github/deslobodzian/gtsam/gtsambridge-cpp/maven-metadata.xml"><code>maven-metadata.xml</code></a>
+      </p>
+      <h3>Published Versions</h3>
+      <ul>
+          <li><code>2027.0.1</code></li>
+      </ul>
+    </section>
+  </main>
+  <script>
+    (function () {
+      var btn = document.getElementById("copy-btn");
+      var input = document.getElementById("vendordep-url");
+      var status = document.getElementById("copy-status");
+      if (!btn || !input || !status) return;
+      btn.addEventListener("click", function () {
+        var text = input.value;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            status.textContent = "Copied!";
+          }).catch(function () {
+            input.select();
+            document.execCommand("copy");
+            status.textContent = "Copied!";
+          });
+        } else {
+          input.select();
+          document.execCommand("copy");
+          status.textContent = "Copied!";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
