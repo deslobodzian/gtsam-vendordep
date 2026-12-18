@@ -19,13 +19,16 @@ import html
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
+from urllib.parse import urlparse
+from xml.sax.saxutils import escape as xml_escape
 import zipfile
 
 VENDORDEP_FILE_NAME = "GtsamBridge.json"
 VENDORDEP_NAME = "GtsamBridge"
 VENDORDEP_UUID = "b441a2b1-f1ce-4872-a630-4c83e6b050d3"
-DEFAULT_VERSION = "2027.0.1"
+DEFAULT_VERSION = "2027.0.2"
 DEFAULT_WPILIB_YEAR = "2027_alpha7"
 DEFAULT_BASE_URL = "https://deslobodzian.github.io/gtsam-vendordep"
 GTSAM_VERSION = "4.3.0"
@@ -52,6 +55,9 @@ SEMVER_RE = re.compile(
     r"^(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)"
     r"(?:-(?P<prerelease>[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*))?\Z"
 )
+TIMESTAMP_RE = re.compile(r"^\d{14}\Z")
+WPILIB_YEAR_RE = re.compile(r"^[0-9A-Za-z._-]+\Z")
+BAD_URL_CHARS_RE = re.compile(r'[\s<>"\'\\\x00-\x1f\x7f]')
 
 CHECKSUM_ALGORITHMS: tuple[tuple[str, str], ...] = (
     ("md5", "md5"),
@@ -73,6 +79,49 @@ def _version_sort_key(version: str) -> tuple[int, int, int, int, tuple[tuple[int
     for part in re.split(r"[.-]", pre):
         tokens.append((0, int(part)) if part.isdigit() else (1, part))
     return (major, minor, patch, 0, tuple(tokens))
+
+
+def _is_prerelease(version: str) -> bool:
+    m = SEMVER_RE.match(version)
+    return bool(m and m.group("prerelease") is not None)
+
+
+def _validate_base_url(raw_url: str) -> str:
+    url = raw_url.strip().rstrip("/")
+    if not url or BAD_URL_CHARS_RE.search(url):
+        raise ValueError(f"Invalid --base-url (contains unsafe or whitespace chars): {raw_url!r}")
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(
+            f"Invalid --base-url (must be http(s)://host[/path]): {raw_url!r}"
+        )
+    if parsed.query or parsed.fragment:
+        raise ValueError(
+            f"Invalid --base-url (must not include query or fragment): {raw_url!r}"
+        )
+    return url
+
+
+def _validate_timestamp(raw_timestamp: str) -> str:
+    if not TIMESTAMP_RE.match(raw_timestamp):
+        raise ValueError(
+            f"Invalid --timestamp {raw_timestamp!r}; expected 14 digits YYYYMMDDHHMMSS."
+        )
+    try:
+        datetime.strptime(raw_timestamp, "%Y%m%d%H%M%S")
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid calendar date/time in --timestamp {raw_timestamp!r}: {exc}"
+        ) from exc
+    return raw_timestamp
+
+
+def _validate_wpilib_year(raw_year: str) -> str:
+    if not WPILIB_YEAR_RE.match(raw_year):
+        raise ValueError(
+            f"Invalid --wpilib-year {raw_year!r}; expected [0-9A-Za-z._-]+."
+        )
+    return raw_year
 
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -107,20 +156,22 @@ def _build_deterministic_zip(entries: list[tuple[str, bytes]], dest: Path) -> by
     return data
 
 
-def _parse_platform_map(items: list[str]) -> dict[str, Path]:
+def _parse_platform_map(items: list[str], flag_name: str) -> dict[str, Path]:
     result: dict[str, Path] = {}
     for item in items:
         if "=" not in item:
-            raise ValueError(f"Expected PLATFORM=PATH, got: {item!r}")
+            raise ValueError(f"Expected PLATFORM=PATH for {flag_name}, got: {item!r}")
         plat, raw_path = item.split("=", 1)
         plat = plat.strip()
         if plat not in PLATFORM_ARCHIVE_PATHS:
             raise ValueError(
-                f"Unsupported platform {plat!r}; supported: {sorted(PLATFORM_ARCHIVE_PATHS)}"
+                f"Unsupported platform {plat!r} in {flag_name}; supported: {sorted(PLATFORM_ARCHIVE_PATHS)}"
             )
+        if plat in result:
+            raise ValueError(f"Duplicate platform {plat!r} specified in {flag_name}")
         p = Path(raw_path).resolve()
         if not p.exists():
-            raise FileNotFoundError(f"Library for {plat} not found: {p}")
+            raise FileNotFoundError(f"Library for {plat} ({flag_name}) not found: {p}")
         result[plat] = p
     return result
 
@@ -133,18 +184,30 @@ def _render_pom(version: str, base_url: str) -> str:
         'xmlns="http://maven.apache.org/POM/4.0.0"\n'
         '    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
         "  <modelVersion>4.0.0</modelVersion>\n"
-        f"  <groupId>{MAVEN_GROUP_ID}</groupId>\n"
-        f"  <artifactId>{MAVEN_ARTIFACT_ID}</artifactId>\n"
-        f"  <version>{version}</version>\n"
+        f"  <groupId>{xml_escape(MAVEN_GROUP_ID)}</groupId>\n"
+        f"  <artifactId>{xml_escape(MAVEN_ARTIFACT_ID)}</artifactId>\n"
+        f"  <version>{xml_escape(version)}</version>\n"
         "  <packaging>pom</packaging>\n"
-        f"  <name>{VENDORDEP_NAME}</name>\n"
-        f"  <description>Prebuilt symbol-isolated GTSAM {GTSAM_VERSION} IncrementalFixedLagSmoother "
-        "C++23 pose-graph bridge for WPILib 2027.</description>\n"
-        f"  <url>{base_url}</url>\n"
+        f"  <name>{xml_escape(VENDORDEP_NAME)}</name>\n"
+        f"  <description>Prebuilt symbol-isolated GTSAM {xml_escape(GTSAM_VERSION)} "
+        "IncrementalFixedLagSmoother C++ pose-graph bridge for WPILib 2027.</description>\n"
+        f"  <url>{xml_escape(base_url)}</url>\n"
         "  <licenses>\n"
         "    <license>\n"
-        "      <name>MIT License (bridge) / BSD 3-Clause (GTSAM)</name>\n"
+        "      <name>MIT License (GtsamBridge wrapper &amp; Cephes math library)</name>\n"
         "      <url>https://opensource.org/licenses/MIT</url>\n"
+        "    </license>\n"
+        "    <license>\n"
+        "      <name>BSD 3-Clause License (GTSAM 4.3.0 &amp; CCOLAMD 2.9.6)</name>\n"
+        "      <url>https://opensource.org/licenses/BSD-3-Clause</url>\n"
+        "    </license>\n"
+        "    <license>\n"
+        "      <name>Mozilla Public License 2.0 (Eigen 3.4.0)</name>\n"
+        "      <url>https://www.mozilla.org/en-US/MPL/2.0/</url>\n"
+        "    </license>\n"
+        "    <license>\n"
+        "      <name>No Licensing Restrictions (SuiteSparse_config)</name>\n"
+        "      <url>https://github.com/DrTimothyAldenDavis/SuiteSparse</url>\n"
         "    </license>\n"
         "  </licenses>\n"
         "</project>\n"
@@ -153,19 +216,21 @@ def _render_pom(version: str, base_url: str) -> str:
 
 def _render_maven_metadata(versions: list[str], timestamp: str) -> str:
     latest = versions[-1]
-    versions_xml = "\n".join(f"      <version>{v}</version>" for v in versions)
+    stable_versions = [v for v in versions if not _is_prerelease(v)]
+    release = stable_versions[-1] if stable_versions else latest
+    versions_xml = "\n".join(f"      <version>{xml_escape(v)}</version>" for v in versions)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<metadata>\n"
-        f"  <groupId>{MAVEN_GROUP_ID}</groupId>\n"
-        f"  <artifactId>{MAVEN_ARTIFACT_ID}</artifactId>\n"
+        f"  <groupId>{xml_escape(MAVEN_GROUP_ID)}</groupId>\n"
+        f"  <artifactId>{xml_escape(MAVEN_ARTIFACT_ID)}</artifactId>\n"
         "  <versioning>\n"
-        f"    <latest>{latest}</latest>\n"
-        f"    <release>{latest}</release>\n"
+        f"    <latest>{xml_escape(latest)}</latest>\n"
+        f"    <release>{xml_escape(release)}</release>\n"
         "    <versions>\n"
         f"{versions_xml}\n"
         "    </versions>\n"
-        f"    <lastUpdated>{timestamp}</lastUpdated>\n"
+        f"    <lastUpdated>{xml_escape(timestamp)}</lastUpdated>\n"
         "  </versioning>\n"
         "</metadata>\n"
     )
@@ -208,9 +273,9 @@ def _render_readme(
     json_url = f"{base_url}/{VENDORDEP_FILE_NAME}"
     return f"""# {VENDORDEP_NAME} (WPILib 2027 C++ Vendordep)
 
-Prebuilt, symbol-isolated **GTSAM {GTSAM_VERSION}** (`gtsam::IncrementalFixedLagSmoother`) C++23 pose-graph bridge for WPILib 2027 robot programs (SystemCore + desktop simulation).
+Prebuilt, symbol-isolated **GTSAM {GTSAM_VERSION}** (`gtsam::IncrementalFixedLagSmoother`) C++ pose-graph bridge for WPILib 2027 robot programs (SystemCore + desktop simulation).
 
-All internal GTSAM, Eigen, and Cephes symbols are localized/hidden inside `libgtsam_bridge.a` so robot projects never hit Eigen header or ODR collisions with WPILib's Eigen and never need to download or build GTSAM with CMake locally.
+All internal GTSAM, Eigen, CCOLAMD, and Cephes symbols are strictly localized inside `libgtsam_bridge.a` (only `frc5687::detail::GtsamPoseGraphBridge` symbols are exported) so robot projects never hit Eigen header or ODR collisions with WPILib's Eigen and never need to download or build GTSAM with CMake locally.
 
 - **Current Version:** `{version}` (bundles GTSAM `{GTSAM_VERSION}`)
 - **WPILib Year:** `{wpilib_year}`
@@ -233,7 +298,7 @@ Or install from the command line with GradleRIO:
 ./gradlew vendordep --url={json_url}
 ```
 
-## Quick Start (C++23)
+## Quick Start (C++23 / C++17)
 
 ```cpp
 #include <gtsam_bridge/GtsamPoseGraphBridge.hpp>
@@ -246,13 +311,17 @@ bridge.Reset(0, 0.0, {{0.0, 0.0, 0.0}});
 
 ## Rebuilding / Publishing New Releases
 
-This repository includes the bridge source (`bridge/`), local build/packaging scripts (`scripts/build_bridge.py`, `scripts/package_vendordep.py`), and a GitHub Actions workflow (`.github/workflows/build-and-publish.yml`) that cross-compiles `linuxsystemcore`, builds `linuxx86-64` and `osxuniversal`, and packages the Maven repository.
+This repository includes the bridge source (`bridge/`), standalone smoke test (`tests/smoke_test.cpp`), local build/packaging scripts (`scripts/build_bridge.py`, `scripts/package_vendordep.py`), and a GitHub Actions workflow (`.github/workflows/build-and-publish.yml`) that cross-compiles `linuxsystemcore`, builds `linuxx86-64` and `osxuniversal`, runs smoke tests, and packages the Maven repository.
 
 ## License
 
+See [LICENSE](LICENSE) for full verbatim license texts and third-party notices:
 - Bridge wrapper & packaging: MIT License
 - Bundled GTSAM {GTSAM_VERSION}: BSD 3-Clause License
-- Bundled Eigen: MPL-2.0
+- Bundled CCOLAMD 2.9.6: BSD 3-Clause License
+- Bundled SuiteSparse_config: No licensing restrictions
+- Bundled Cephes: MIT License
+- Bundled Eigen 3.4.0: MPL-2.0
 """
 
 
@@ -394,7 +463,7 @@ def _render_index_html(
   <main>
     <header>
       <h1>{html.escape(VENDORDEP_NAME)}</h1>
-      <p class="lead">Prebuilt, symbol-isolated GTSAM {html.escape(GTSAM_VERSION)} fixed-lag smoother C++23 vendordep for WPILib 2027.</p>
+      <p class="lead">Prebuilt, symbol-isolated GTSAM {html.escape(GTSAM_VERSION)} fixed-lag smoother C++ vendordep for WPILib 2027.</p>
       <div class="badges">
         <span class="badge">Version: <strong>{html.escape(version)}</strong></span>
         <span class="badge">WPILib Year: <strong>{html.escape(wpilib_year)}</strong></span>
@@ -418,7 +487,7 @@ def _render_index_html(
     </section>
 
     <section class="card">
-      <h2>Quick Start (C++23)</h2>
+      <h2>Quick Start (C++23 / C++17)</h2>
       <pre><code>#include &lt;gtsam_bridge/GtsamPoseGraphBridge.hpp&gt;
 
 frc5687::detail::BridgeConfig cfg{{}};
@@ -504,23 +573,43 @@ def main() -> int:
         "--platform-debug-lib",
         action="append",
         default=[],
-        help="Optional repeatable PLATFORM=PATH mapping for debug static libraries (defaults to release lib).",
+        help="Optional repeatable PLATFORM=PATH mapping for debug static libraries (required for windowsx86-64).",
     )
     parser.add_argument(
         "--timestamp",
         default=None,
         help="Optional UTC YYYYMMDDHHMMSS timestamp for maven-metadata.xml.",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow replacing an existing maven/.../<version> directory.",
+    )
 
     args = parser.parse_args()
     _version_sort_key(args.version)
-
-    base_url = args.base_url.rstrip("/")
-    timestamp = args.timestamp or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    wpilib_year = _validate_wpilib_year(args.wpilib_year)
+    base_url = _validate_base_url(args.base_url)
+    timestamp = _validate_timestamp(
+        args.timestamp or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    )
     output_dir = args.output_dir.resolve()
 
-    release_libs = _parse_platform_map(args.platform_lib)
-    debug_libs = _parse_platform_map(args.platform_debug_lib)
+    release_libs = _parse_platform_map(args.platform_lib, "--platform-lib")
+    debug_libs = _parse_platform_map(args.platform_debug_lib, "--platform-debug-lib")
+
+    orphan_debug = sorted(set(debug_libs.keys()) - set(release_libs.keys()))
+    if orphan_debug:
+        raise ValueError(
+            f"Orphan --platform-debug-lib platform(s) without matching --platform-lib: {orphan_debug}"
+        )
+
+    if "windowsx86-64" in release_libs and "windowsx86-64" not in debug_libs:
+        raise ValueError(
+            "windowsx86-64 requires an explicit --platform-debug-lib windowsx86-64=PATH "
+            "(never reuse /MD release .lib for /MDd debug builds)."
+        )
+
     platforms = sorted(release_libs.keys())
 
     header_file = repo_root / "bridge" / "include" / "gtsam_bridge" / "GtsamPoseGraphBridge.hpp"
@@ -537,6 +626,13 @@ def main() -> int:
     group_rel = Path(*MAVEN_GROUP_ID.split("."))
     artifact_root = output_dir / MAVEN_SUBDIR / group_rel / MAVEN_ARTIFACT_ID
     version_dir = artifact_root / args.version
+    if version_dir.exists():
+        if not args.overwrite:
+            raise FileExistsError(
+                f"Version directory already exists: {version_dir} "
+                "(pass --overwrite to clean and replace it)."
+            )
+        shutil.rmtree(version_dir)
     version_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. headers.zip
@@ -605,17 +701,17 @@ def main() -> int:
     _write_checksums(meta_path, meta_bytes)
 
     # 6. Site files
-    vendordep_json = _render_vendordep_json(args.version, args.wpilib_year, base_url, platforms)
+    vendordep_json = _render_vendordep_json(args.version, wpilib_year, base_url, platforms)
     _write_bytes_atomic(output_dir / VENDORDEP_FILE_NAME, vendordep_json.encode("utf-8"))
     _write_bytes_atomic(output_dir / ".nojekyll", b"")
     _write_bytes_atomic(
         output_dir / "README.md",
-        _render_readme(args.version, args.wpilib_year, base_url, platforms).encode("utf-8"),
+        _render_readme(args.version, wpilib_year, base_url, platforms).encode("utf-8"),
     )
     _write_bytes_atomic(
         output_dir / "index.html",
         _render_index_html(
-            args.version, args.wpilib_year, base_url, platforms, all_versions
+            args.version, wpilib_year, base_url, platforms, all_versions
         ).encode("utf-8"),
     )
 

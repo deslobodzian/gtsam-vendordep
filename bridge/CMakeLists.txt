@@ -38,9 +38,9 @@ add_library(gtsam_bridge STATIC
   src/GtsamPoseGraphBridge.cpp
 )
 
-target_compile_features(gtsam_bridge PRIVATE cxx_std_23)
+target_compile_features(gtsam_bridge PRIVATE cxx_std_17)
 set_target_properties(gtsam_bridge PROPERTIES
-  CXX_STANDARD 23
+  CXX_STANDARD 17
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
   CXX_VISIBILITY_PRESET hidden
@@ -76,11 +76,17 @@ target_link_libraries(gtsam_bridge PRIVATE gtsam)
 set(GTSAM_BUNDLE_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/bundle_work")
 
 if(MSVC)
-  set(GTSAM_BUNDLED_LIB "${CMAKE_BINARY_DIR}/lib/gtsam_bridge_bundled.lib")
+  set(GTSAM_BUNDLED_LIB "${CMAKE_BINARY_DIR}/lib/$<CONFIG>/gtsam_bridge_bundled.lib")
+  if(CMAKE_AR)
+    set(GTSAM_BRIDGE_MSVC_LIB "${CMAKE_AR}")
+  else()
+    find_program(GTSAM_BRIDGE_MSVC_LIB NAMES lib.exe REQUIRED)
+  endif()
   add_custom_command(
     OUTPUT "${GTSAM_BUNDLED_LIB}"
     DEPENDS gtsam_bridge gtsam cephes-gtsam
-    COMMAND lib.exe /NOLOGO "/OUT:${GTSAM_BUNDLED_LIB}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
+    COMMAND "${GTSAM_BRIDGE_MSVC_LIB}" /NOLOGO "/OUT:${GTSAM_BUNDLED_LIB}"
       $<TARGET_FILE:gtsam_bridge>
       $<TARGET_FILE:gtsam>
       $<TARGET_FILE:cephes-gtsam>
@@ -91,24 +97,49 @@ elseif(APPLE)
   set(GTSAM_BUNDLED_LIB "${CMAKE_BINARY_DIR}/lib/libgtsam_bridge_bundled.a")
   find_program(GTSAM_BRIDGE_LIPO NAMES lipo REQUIRED)
   set(GTSAM_BUNDLE_APPLE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/bundle_apple.sh")
+  string(REPLACE ";" " " _gtsam_osx_archs "${CMAKE_OSX_ARCHITECTURES}")
   file(WRITE "${GTSAM_BUNDLE_APPLE_SCRIPT}" [=[#!/usr/bin/env bash
 set -euo pipefail
 LIPO_BIN="$1"
 AR_BIN="$2"
 LD_BIN="$3"
-LIB_DIR="$4"
-WORK_DIR="$5"
-OUT_LIB="$6"
+BRIDGE_LIB="$4"
+GTSAM_LIB="$5"
+CEPHES_LIB="$6"
+OSX_ARCHS="$7"
+WORK_DIR="$8"
+OUT_LIB="$9"
 
 rm -rf "${WORK_DIR}"
 mkdir -p "${WORK_DIR}"
+
+ARCHS=()
+if [ -n "${OSX_ARCHS}" ]; then
+  read -r -a ARCHS <<< "${OSX_ARCHS}"
+else
+  ARCHS=("$(uname -m)")
+fi
+
+extract_slice() {
+  local src="$1"
+  local arch="$2"
+  local dst="$3"
+  local arch_list
+  arch_list="$("${LIPO_BIN}" -archs "${src}")"
+  if [[ "${arch_list}" == *" "* ]]; then
+    "${LIPO_BIN}" "${src}" -thin "${arch}" -output "${dst}"
+  else
+    cp "${src}" "${dst}"
+  fi
+}
+
 THIN_LIBS=()
-for ARCH in arm64 x86_64; do
+for ARCH in "${ARCHS[@]}"; do
   ARCH_DIR="${WORK_DIR}/${ARCH}"
   mkdir -p "${ARCH_DIR}/bridge_objs"
-  "${LIPO_BIN}" "${LIB_DIR}/libgtsam_bridge.a" -thin "${ARCH}" -output "${ARCH_DIR}/libgtsam_bridge.a"
-  "${LIPO_BIN}" "${LIB_DIR}/libgtsam.a" -thin "${ARCH}" -output "${ARCH_DIR}/libgtsam.a"
-  "${LIPO_BIN}" "${LIB_DIR}/libcephes-gtsam.a" -thin "${ARCH}" -output "${ARCH_DIR}/libcephes-gtsam.a"
+  extract_slice "${BRIDGE_LIB}" "${ARCH}" "${ARCH_DIR}/libgtsam_bridge.a"
+  extract_slice "${GTSAM_LIB}" "${ARCH}" "${ARCH_DIR}/libgtsam.a"
+  extract_slice "${CEPHES_LIB}" "${ARCH}" "${ARCH_DIR}/libcephes-gtsam.a"
   (cd "${ARCH_DIR}/bridge_objs" && "${AR_BIN}" x "${ARCH_DIR}/libgtsam_bridge.a")
   BRIDGE_OBJS=()
   while IFS= read -r obj; do
@@ -122,10 +153,15 @@ for ARCH in arm64 x86_64; do
     "${ARCH_DIR}/libgtsam.a" \
     "${ARCH_DIR}/libcephes-gtsam.a"
   rm -f "${ARCH_DIR}/libgtsam_bridge_bundled.a"
-  "${AR_BIN}" rcs "${ARCH_DIR}/libgtsam_bridge_bundled.a" "${ARCH_DIR}/combined.o"
+  ZERO_AR_DATE=1 "${AR_BIN}" rcs "${ARCH_DIR}/libgtsam_bridge_bundled.a" "${ARCH_DIR}/combined.o"
   THIN_LIBS+=("${ARCH_DIR}/libgtsam_bridge_bundled.a")
 done
-"${LIPO_BIN}" -create "${THIN_LIBS[@]}" -output "${OUT_LIB}.tmp"
+
+if [ "${#THIN_LIBS[@]}" -gt 1 ]; then
+  "${LIPO_BIN}" -create "${THIN_LIBS[@]}" -output "${OUT_LIB}.tmp"
+else
+  cp "${THIN_LIBS[0]}" "${OUT_LIB}.tmp"
+fi
 mv "${OUT_LIB}.tmp" "${OUT_LIB}"
 ]=])
   add_custom_command(
@@ -135,10 +171,13 @@ mv "${OUT_LIB}.tmp" "${OUT_LIB}"
       "${GTSAM_BRIDGE_LIPO}"
       "${CMAKE_AR}"
       "${CMAKE_LINKER}"
-      "${CMAKE_BINARY_DIR}/lib"
+      $<TARGET_FILE:gtsam_bridge>
+      $<TARGET_FILE:gtsam>
+      $<TARGET_FILE:cephes-gtsam>
+      "${_gtsam_osx_archs}"
       "${GTSAM_BUNDLE_WORK_DIR}"
       "${GTSAM_BUNDLED_LIB}"
-    COMMENT "Localizing and bundling libgtsam_bridge_bundled.a (osxuniversal)"
+    COMMENT "Localizing and bundling libgtsam_bridge_bundled.a (Apple)"
     VERBATIM
   )
 else()
@@ -165,14 +204,16 @@ else()
     COMMAND "${CMAKE_LINKER}" -r --force-group-allocation -o "${GTSAM_BUNDLE_WORK_DIR}/combined.o"
       $<TARGET_OBJECTS:gtsam_bridge>
       --start-group
-      "${CMAKE_BINARY_DIR}/lib/libgtsam.a"
-      "${CMAKE_BINARY_DIR}/lib/libcephes-gtsam.a"
+      $<TARGET_FILE:gtsam>
+      $<TARGET_FILE:cephes-gtsam>
       --end-group
-    COMMAND "${GTSAM_BRIDGE_OBJCOPY}" --localize-hidden
+    COMMAND "${GTSAM_BRIDGE_OBJCOPY}" --wildcard
+      --keep-global-symbol=_ZN7frc56876detail20GtsamPoseGraphBridge*
+      --keep-global-symbol=_ZNK7frc56876detail20GtsamPoseGraphBridge*
       "${GTSAM_BUNDLE_WORK_DIR}/combined.o"
       "${GTSAM_BUNDLE_WORK_DIR}/combined_local.o"
     COMMAND "${CMAKE_COMMAND}" -E rm -f "${GTSAM_BUNDLED_LIB}"
-    COMMAND "${CMAKE_AR}" rcs "${GTSAM_BUNDLED_LIB}" "${GTSAM_BUNDLE_WORK_DIR}/combined_local.o"
+    COMMAND "${CMAKE_AR}" rcDs "${GTSAM_BUNDLED_LIB}" "${GTSAM_BUNDLE_WORK_DIR}/combined_local.o"
     COMMENT "Localizing and bundling libgtsam_bridge_bundled.a (ELF)"
     VERBATIM
   )

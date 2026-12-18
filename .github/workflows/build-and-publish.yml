@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Semantic version to publish (e.g. 2027.0.1)"
+        description: "Semantic version to publish (e.g. 2027.0.2)"
         required: true
-        default: "2027.0.1"
+        default: "2027.0.2"
       wpilib_year:
         description: "WPILib vendordep wpilibYear"
         required: true
@@ -15,6 +15,10 @@ on:
         description: "WPILib opensdk release tag for SystemCore toolchain"
         required: true
         default: "v2027-1"
+      opensdk_sha256:
+        description: "Expected SHA-256 of arm64-systemcore-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz"
+        required: true
+        default: "992d4f2037762588c062f5b22f282b92b9143a2e8cb39a2027e67249c8ed5bea"
       include_windows:
         description: "Also build windowsx86-64 static libraries (Release + Debug)"
         required: false
@@ -24,10 +28,14 @@ on:
         description: "Commit packaged Maven artifacts + GtsamBridge.json directly to main"
         required: false
         type: boolean
-        default: true
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-linuxsystemcore:
@@ -38,19 +46,26 @@ jobs:
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
 
-      - name: Download WPILib 2027 SystemCore toolchain
+      - name: Download and verify WPILib 2027 SystemCore toolchain
         env:
           OPENSDK_TAG: ${{ inputs.opensdk_tag || 'v2027-1' }}
+          OPENSDK_SHA256: ${{ inputs.opensdk_sha256 || '992d4f2037762588c062f5b22f282b92b9143a2e8cb39a2027e67249c8ed5bea' }}
         run: |
           mkdir -p /tmp/systemcore-toolchain
           curl -fsSL \
             "https://github.com/wpilibsuite/opensdk/releases/download/${OPENSDK_TAG}/arm64-systemcore-2027-x86_64-linux-gnu-Toolchain-14.3.0.tgz" \
             -o /tmp/systemcore-toolchain.tgz
+          echo "${OPENSDK_SHA256}  /tmp/systemcore-toolchain.tgz" | sha256sum -c -
           tar -xzf /tmp/systemcore-toolchain.tgz -C /tmp/systemcore-toolchain
           TOOLCHAIN_CMAKE="$(find /tmp/systemcore-toolchain -name toolchain-config.cmake | head -n 1)"
           if [ -z "${TOOLCHAIN_CMAKE}" ]; then
             echo "Could not find toolchain-config.cmake inside extracted OpenSDK tarball; generating one."
-            TOOLCHAIN_ROOT="$(dirname "$(dirname "$(find /tmp/systemcore-toolchain -name aarch64-systemcore2027-linux-gnu-g++ | head -n 1)")")"
+            GXX_BIN="$(find /tmp/systemcore-toolchain -name aarch64-systemcore2027-linux-gnu-g++ | head -n 1)"
+            if [ -z "${GXX_BIN}" ]; then
+              echo "::error::Could not find aarch64-systemcore2027-linux-gnu-g++ inside extracted OpenSDK tarball."
+              exit 1
+            fi
+            TOOLCHAIN_ROOT="$(dirname "$(dirname "${GXX_BIN}")")"
             TOOLCHAIN_CMAKE="${TOOLCHAIN_ROOT}/toolchain-config.cmake"
             cat <<'EOF' > "${TOOLCHAIN_CMAKE}"
           set(TOOLCHAIN_TRIPLE aarch64-linux-gnu)
@@ -67,6 +82,7 @@ jobs:
           set(CMAKE_AR ${TOOLCHAIN_BASE_DIR}/bin/aarch64-systemcore2027-linux-gnu-ar)
           set(CMAKE_NM ${TOOLCHAIN_BASE_DIR}/bin/aarch64-systemcore2027-linux-gnu-nm)
           set(CMAKE_LINKER ${TOOLCHAIN_BASE_DIR}/bin/aarch64-systemcore2027-linux-gnu-ld)
+          set(CMAKE_OBJCOPY ${TOOLCHAIN_BASE_DIR}/bin/aarch64-systemcore2027-linux-gnu-objcopy)
           set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
           set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
           set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
@@ -75,12 +91,13 @@ jobs:
           fi
           echo "SYSTEMCORE_TOOLCHAIN_FILE=${TOOLCHAIN_CMAKE}" >> "$GITHUB_ENV"
 
-      - name: Build libgtsam_bridge.a (linuxsystemcore)
+      - name: Build and cross-link smoke test (linuxsystemcore)
         run: |
           python3 scripts/build_bridge.py \
             --platform linuxsystemcore \
             --toolchain-file "${SYSTEMCORE_TOOLCHAIN_FILE}" \
-            --output dist/linuxsystemcore/libgtsam_bridge.a
+            --output dist/linuxsystemcore/libgtsam_bridge.a \
+            --run-smoke-test
 
       - uses: actions/upload-artifact@v4
         with:
@@ -88,18 +105,19 @@ jobs:
           path: dist/linuxsystemcore/libgtsam_bridge.a
 
   build-linuxx86-64:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+        run: sudo apt-get update && sudo apt-get install -y g++ cmake ninja-build
 
-      - name: Build libgtsam_bridge.a (linuxx86-64)
+      - name: Build and run smoke test (linuxx86-64)
         run: |
           python3 scripts/build_bridge.py \
             --platform linuxx86-64 \
-            --output dist/linuxx86-64/libgtsam_bridge.a
+            --output dist/linuxx86-64/libgtsam_bridge.a \
+            --run-smoke-test
 
       - uses: actions/upload-artifact@v4
         with:
@@ -114,11 +132,12 @@ jobs:
       - name: Install ninja
         run: brew install ninja
 
-      - name: Build libgtsam_bridge.a (osxuniversal)
+      - name: Build and run smoke test (osxuniversal)
         run: |
           python3 scripts/build_bridge.py \
             --platform osxuniversal \
-            --output dist/osxuniversal/libgtsam_bridge.a
+            --output dist/osxuniversal/libgtsam_bridge.a \
+            --run-smoke-test
 
       - name: Verify universal architectures
         run: |
@@ -151,6 +170,8 @@ jobs:
     needs: [build-linuxsystemcore, build-linuxx86-64, build-osxuniversal, build-windowsx86-64]
     if: ${{ always() && needs.build-linuxsystemcore.result == 'success' && needs.build-linuxx86-64.result == 'success' && needs.build-osxuniversal.result == 'success' && (needs.build-windowsx86-64.result == 'success' || needs.build-windowsx86-64.result == 'skipped') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -160,7 +181,7 @@ jobs:
 
       - name: Package Maven repository and vendordep JSON
         env:
-          RELEASE_VERSION: ${{ inputs.version || '2027.0.1' }}
+          RELEASE_VERSION: ${{ inputs.version || '2027.0.2' }}
           WPILIB_YEAR: ${{ inputs.wpilib_year || '2027_alpha7' }}
         run: |
           ARGS=(
@@ -180,9 +201,9 @@ jobs:
           python3 scripts/package_vendordep.py "${ARGS[@]}"
 
       - name: Commit and push published vendordep to main
-        if: ${{ inputs.publish_to_main }}
+        if: ${{ inputs.publish_to_main && github.ref == 'refs/heads/main' }}
         env:
-          RELEASE_VERSION: ${{ inputs.version || '2027.0.1' }}
+          RELEASE_VERSION: ${{ inputs.version || '2027.0.2' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
