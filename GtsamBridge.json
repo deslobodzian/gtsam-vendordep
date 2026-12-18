@@ -1,7 +1,7 @@
 {
   "fileName": "GtsamBridge.json",
   "name": "GtsamBridge",
-  "version": "2027.0.1",
+  "version": "2027.0.2",
   "uuid": "b441a2b1-f1ce-4872-a630-4c83e6b050d3",
   "wpilibYear": "2027_alpha7",
   "mavenUrls": [
@@ -14,7 +14,7 @@
     {
       "groupId": "com.github.deslobodzian.gtsam",
       "artifactId": "gtsambridge-cpp",
-      "version": "2027.0.1",
+      "version": "2027.0.2",
       "libName": "gtsam_bridge",
       "headerClassifier": "headers",
       "sourcesClassifier": "sources",
